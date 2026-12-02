@@ -11,12 +11,13 @@ https://github.com/user-attachments/assets/91729379-4464-4555-9b41-2fad0eb0a9d6
 
 ## Einleitung
 
-
 CollectAll ist eine Full-Stack-Anwendung zur kamerabasierten Erfassung und Bewertung von Gegenständen. Eine On-Device-ML-Pipeline segmentiert mehrere Gegenstände innerhalb eines Bildes und ermöglicht deren gezielte Auswahl.
 
 Die anschließende KI-Analyse erfolgt über einen vierstufigen, parallelisierten LLM-Workflow. Dieser erkennt einzelne Objekte, ordnet sie den passenden Kategorien zu, prüft mögliche Zusammengehörigkeiten und extrahiert kategoriespezifische Merkmale als strukturierte JSON-Daten.
 
-Anschließend werden die erkannten Gegenstände durch trainierte ML-Modelle bewertet. Änderungen wertrelevanter Merkmale führen zu einer aktualisierten Schätzung.
+Anschließend werden die erkannten Gegenstände durch trainierte ML-Modelle bewertet. Bei unzureichender Datenlage dient eine LLM-basierte Schätzung als Fallback. Änderungen wertrelevanter Merkmale führen zu einer aktualisierten Schätzung.
+
+Nutzer können eigene Verkäufe melden. Eine separate Validierungspipeline prüft die Plausibilität der gemeldeten Verkaufspreise und stellt freigegebene Datensätze für das automatisierte ML-Training bereit.
 
 
 > **Projekt-Status:** Der Quellcode dieses Projekts ist aktuell privat. Dieses Repository dient als Architektur-Dokumentation und Portfolio-Showcase für Systemdesign, KI-Integration und CI/CD-Pipelines.
@@ -70,103 +71,147 @@ Das System basiert auf einer strikten Trennung zwischen mobilem Client, Backend-
 
 ### Architektur & Design-Entscheidungen
 
-Dieses Projekt wurde mit Fokus auf Kostenoptimierung, Latenzreduzierung und Ausfallsicherheit entworfen:
+Bei der Entwicklung lagen die Schwerpunkte auf Kosten, Latenz, Skalierbarkeit und Ausfallsicherheit.
 
-* **Edge-Compute & Asynchrone Parallelisierung (SAM 2 via ONNX):**<br>
-Die rechenintensive Generierung der Bild-Embeddings für die Segmentierung wurde als ONNX-Modell auf das Endgerät des Nutzers ausgelagert. Diese lokale Edge-Inferenz läuft asynchron und parallel zur KI-Analyse im Backend.<br>
-**Problem & Lösung:** <br>
-  Um den Scan-Vorgang durch überlappende Ladezeiten zu beschleunigen und nutzerproportionale Compute-Ressourcen (GPUs) im Azure-Backend zu vermeiden, wird die schwere Rechenlast stabil auf die Client-Geräte verteilt.
+
+* **Edge-Compute & asynchrone Parallelisierung (SAM 2 via ONNX):**<br>
+Die Generierung der Bild-Embeddings für die Segmentierung erfolgt direkt auf dem Endgerät des Nutzers. Die lokale Inferenz läuft parallel zur KI-Analyse im Backend.<br>
+**Problem & Lösung:**<br>
+Die Bildsegmentierung ist rechenintensiv und würde bei einer serverseitigen Ausführung zusätzliche Compute-Ressourcen benötigen. Durch die Auslagerung auf das Endgerät entfallen diese Kosten im Backend. Gleichzeitig verkürzt die parallele Verarbeitung die Wartezeit beim Scan.
 
 
 * **Multimodale Objektanalyse & LLM-Orchestrierung:**<br>
-Ein vierstufiger, parallelisierter LLM-Workflow erkennt mehrere Objekte innerhalb eines Bildes, ordnet sie den passenden Kategorien zu und prüft mögliche Zusammengehörigkeiten. Anschließend werden die Gegenstände anhand kategoriespezifischer Vorgaben analysiert und ihre Merkmale als strukturierte JSON-Daten ausgegeben.<br>
+Ein vierstufiger LLM-Workflow erkennt mehrere Objekte innerhalb eines Bildes, ordnet sie Kategorien zu, prüft mögliche Zusammengehörigkeiten und extrahiert kategoriespezifische Merkmale als strukturierte JSON-Daten.<br>
 **Problem & Lösung:**<br>
-Bei der Analyse komplexer Bilder können einzelne Objekte übersehen, falsch zugeordnet oder zusammengehörige Gegenstände mehrfach erfasst werden. Statt einer einzigen umfassenden LLM-Analyse nutzt das System spezialisierte Verarbeitungsschritte mit gezielten Überprüfungen. Unabhängige Aufgaben werden parallel ausgeführt, um die zusätzliche Latenz möglichst gering zu halten.
+Bei einer einzelnen LLM-Anfrage können Gegenstände übersehen, falsch zugeordnet oder mehrfach erkannt werden. Die Analyse wurde deshalb in mehrere spezialisierte Schritte aufgeteilt. Unabhängige Aufgaben werden parallel ausgeführt, um die zusätzliche Latenz gering zu halten.
+
 
 * **LLM-Skalierung: Context Caching & Semantic Matching:**<br>
-Um das System bei einer wachsenden Anzahl an Kategorien kosteneffizient und performant zu halten, trennt die Architektur statische und scanabhängige Kontextinformationen. Wiederverwendbare Prompt-Anteile werden gecacht, während pro Scan nur die tatsächlich benötigten dynamischen Informationen verarbeitet werden.<br>
-**Problem & Lösung:** <br>
-  Eine direkte Übergabe großer Referenzlisten bekannter Gegenstände an das LLM würde Tokenverbrauch und Latenz mit wachsendem Datenbestand stark erhöhen. Stattdessen erzeugt die KI eine freie Objektbezeichnung, die das Backend anschließend mithilfe von Embeddings und Redis Vector Search fehlertolerant einem bekannten Datenbankeintrag zuordnet. Dadurch bleibt die Analyse auch bei großen Datenbeständen performant, ohne umfangreiche Referenzdaten in jedem Request übertragen zu müssen.
+Wiederverwendbare Prompt-Anteile werden gecacht. Pro Scan werden nur die benötigten dynamischen Informationen ergänzt.<br>
+**Problem & Lösung:**<br>
+Mit wachsendem Datenbestand würde die Übergabe sämtlicher bekannter Gegenstände an das LLM immer mehr Tokens benötigen. Stattdessen erzeugt das LLM eine freie Objektbezeichnung, die anschließend mithilfe von Embeddings und Redis Vector Search einem bekannten Datenbankeintrag zugeordnet wird.
+
 
 * **AI Price Insights: Structured RAG & Tool Calling:**<br>
-Ein kontextbezogener KI-Assistent beantwortet Fragen zur Bewertung eines aktuell betrachteten Gegenstands. Dafür kann das LLM über kontrollierte Backend-Tools relevante Gegenstands-, Merkmals-, Bewertungs- und Marktdaten aus dem System abrufen und als zusätzlichen Kontext für die Antwort verwenden.<br>
-**Problem & Lösung:** <br>
-  Ein LLM besitzt keinen direkten Zugriff auf die aktuellen, gegenstandsspezifischen Daten der Anwendung und könnte Bewertungserklärungen andernfalls nur allgemein formulieren. Durch Structured RAG und Tool Calling werden gezielt die für eine Nutzerfrage benötigten Daten abgerufen und der Generierung als Kontext bereitgestellt. Dadurch entstehen nachvollziehbare, auf den tatsächlichen Systemdaten basierende Antworten, ohne große Datenmengen dauerhaft in den Prompt aufnehmen zu müssen.
-  
+Ein KI-Assistent beantwortet Fragen zur Bewertung eines aktuell betrachteten Gegenstands. Über Backend-Tools kann das LLM auf dessen Merkmale, Bewertungen und verfügbare Verkaufsdaten zugreifen.<br>
+**Problem & Lösung:**<br>
+Das LLM kennt die aktuellen Daten der Anwendung nicht. Statt sämtliche Informationen bei jeder Anfrage mitzugeben, kann es die für die jeweilige Frage benötigten Daten gezielt über Tools abrufen.
+
+
 * **Distributed Caching & Concurrency Control (Redis):**<br>
-Um Latenzen zu minimieren und denselben Datenstand über mehrere zustandslose Backend-Replikate hinweg zu garantieren, werden Systemdaten in über 10 logisch getrennten Cache-Bereichen in Redis vorgehalten.<br>
-**Problem & Lösung:** <br>
-  Bei gleichzeitig eintreffenden Scans unbekannter Gegenstände durch verschiedene Nutzer drohen Race Conditions und damit mögliche Duplikate in der Datenbank. Das System nutzt deshalb einen Cache-First Lookup mit transaktionalem Re-Check: Die rechenintensive Embedding-Generierung und der erste Lookup erfolgen lock-free gegen den Redis-Cache. Nur bei einem Cache Miss wird eine kurze PostgreSQL-Transaktion (Pessimistic Locking) geöffnet, ein zweiter Check direkt auf der Datenbank ausgeführt und erst dann persistiert. Dadurch werden konkurrierende Schreibvorgänge kontrolliert, ohne die Performance für bereits bekannte Gegenstände auszubremsen.
+Systemdaten werden in über 10 logisch getrennten Cache-Bereichen in Redis vorgehalten und stehen mehreren Backend-Replikaten zur Verfügung.<br>
+**Problem & Lösung:**<br>
+Wenn mehrere Nutzer gleichzeitig denselben unbekannten Gegenstand scannen, können Race Conditions und doppelte Datenbankeinträge entstehen. Das System nutzt deshalb einen Cache-First Lookup mit transaktionalem Re-Check. Die Embedding-Generierung und der erste Lookup erfolgen ohne Lock gegen Redis. Bei einem Cache Miss wird innerhalb einer PostgreSQL-Transaktion mit Pessimistic Locking erneut geprüft, ob der Gegenstand bereits existiert, bevor ein neuer Eintrag erstellt wird.
+
+
+* **LLM-gestützte Validierung von Verkaufsmeldungen:**<br>
+Gemeldete Verkäufe werden durch einen asynchronen Worker auf Plausibilität geprüft. Das LLM berücksichtigt dabei sein eigenes Wissen, den User Score und vergleichbare Verkaufsmeldungen anderer Nutzer. Freigegebene Verkaufsmeldungen stehen anschließend für das ML-Training zur Verfügung. Die Ergebnisse der Validierung fließen auch in die Aktualisierung des User Scores ein.<br>
+**Problem & Lösung:**<br>
+Da Nutzer auch falsche oder unrealistische Verkaufspreise melden können, werden die Angaben nicht direkt für das Modelltraining verwendet. Die Validierung läuft unabhängig vom Scan-Prozess und vom eigentlichen Training.
+
+
+* **Training Data Selection:**<br>
+Die ML-Pipeline stellt für jede Kategorie einen Trainingsdatensatz aus den freigegebenen Verkaufsmeldungen zusammen. Bei der Auswahl werden das Verkaufsdatum, der User Score und die Verteilung der Meldungen auf verschiedene Nutzer berücksichtigt.<br>
+**Problem & Lösung:**<br>
+Nicht alle freigegebenen Daten sind gleichermaßen für das Training geeignet. Veraltete Verkaufspreise oder eine große Anzahl an Meldungen einzelner Nutzer können das Modell zu stark beeinflussen. Die Trainingsdaten werden deshalb vor jedem Training gezielt zusammengestellt.
+
 
 * **Adaptive Modellwahl & automatisiertes Retraining (Azure ML AutoML):**<br>
-Für jede Kategorie überwacht eine automatisierte ML-Pipeline das Wachstum der Trainingsdaten. Bei moderatem Datenzuwachs wird das bestehende Produktionsmodell mit seiner aktuellen Konfiguration neu trainiert. Bei größerem Datenzuwachs wird erneut Azure ML AutoML ausgeführt, um geeignete Regressionsalgorithmen und Hyperparameter zu vergleichen. Das ausgewählte Modell wird anschließend über eine einheitliche Preprocessing- und Deployment-Pipeline neu trainiert, versioniert und für die Preisprognose bereitgestellt.<br>
-**Problem & Lösung:** <br>
-  Ein festgelegter Algorithmus ist nicht dauerhaft für jeden Datenbestand optimal, während ein vollständiger AutoML-Lauf nach jeder kleinen Datenänderung unnötige Compute-Kosten verursachen würde. Das System trennt deshalb kostengünstiges Retraining von der aufwendigeren Modellselektion. So bleibt das Produktionsmodell auf dem aktuellen Datenstand und AutoML prüft nur bei ausreichend neuen Daten, ob ein besser geeignetes Modell oder andere Hyperparameter verfügbar sind.
+Für jede Kategorie überwacht eine automatisierte ML-Pipeline die Entwicklung des Trainingsdatenbestands. Bei moderatem Datenzuwachs wird das bestehende Modell mit seiner aktuellen Konfiguration neu trainiert. Bei größerem Datenzuwachs wird Azure ML AutoML ausgeführt, um verschiedene Regressionsalgorithmen und Hyperparameter zu vergleichen. Das ausgewählte Modell wird über eine gemeinsame Preprocessing- und Deployment-Pipeline trainiert, versioniert und für die Preisprognose bereitgestellt.<br>
+**Problem & Lösung:**<br>
+Ein einmal ausgewählter Algorithmus muss bei wachsendem Datenbestand nicht weiterhin die beste Wahl sein. Gleichzeitig wäre ein vollständiger AutoML-Lauf bei jeder kleinen Datenänderung zu teuer. Deshalb werden reguläres Retraining und die erneute Modellselektion getrennt ausgeführt.
 
-* **Hybride Marktdaten-Beschaffung (Tiered Fallback):**<br>
-Zur kosteneffizienten Beschaffung realer Marktdaten kombiniert das System strukturierte Datenquellen mit einer KI-gestützten Webrecherche. Primär werden verfügbare strukturierte Marktdaten verarbeitet; nur bei unzureichender Datenlage wird eine breitere Recherche ausgelöst. Die Ergebnisse werden anschließend merkmalsbezogen validiert und für die ML-Pipeline aufbereitet.<br>
-**Problem & Lösung:** <br>
-  Marktrecherche kann sowohl zeit- als auch kostenintensiv sein und soll den eigentlichen Scan-Prozess nicht blockieren. Deshalb erfolgt die Verarbeitung entkoppelt über eine asynchrone Queue- und Job-Pipeline in Azure. Validierte Marktdaten stehen anschließend unabhängig vom Scan-Prozess für Modelltraining und Preisaktualisierungen zur Verfügung.
 
 * **Dynamic Data Modeling & Server-Driven Architecture:**<br>
-Das System ermöglicht die Erstellung und Modifikation neuer Gegenstandskategorien und ihrer Merkmale zur Laufzeit über ein Admin-Panel. Die dafür benötigten Datenstrukturen, Analysekonfigurationen und Client-Darstellungen werden dynamisch aus zentralen Kategoriedefinitionen abgeleitet.<br>
-**Problem & Lösung:** <br>
-  Neue Kategorien sollen ohne erneuten App-Release bereitgestellt werden können. Deshalb nutzt das System eine Server-Driven Architecture, bei der UI-Konfigurationen, zulässige Merkmalswerte und Analyseparameter dynamisch an die Clients übertragen werden. Eine gezielte Cache-Invalidierung stellt dabei sicher, dass Änderungen konsistent übernommen werden.
+Neue Gegenstandskategorien und deren Merkmale können zur Laufzeit über ein Admin-Panel erstellt und verändert werden. Datenstrukturen, Analysekonfigurationen und Client-Darstellungen werden aus zentralen Kategoriedefinitionen abgeleitet.<br>
+**Problem & Lösung:**<br>
+Neue Kategorien sollen ohne erneuten App-Release bereitgestellt werden können. UI-Konfigurationen, zulässige Merkmalswerte und Analyseparameter werden deshalb vom Backend an den Client übertragen. Bei Änderungen werden die betroffenen Cache-Einträge invalidiert.
+
+
+* **Observability & Evaluation:**<br>
+Die Verarbeitung einzelner Scans und Verkaufsmeldungen sowie die Ausführung der ML-Pipeline können über die Admin-Ansicht nachvollzogen werden. OpenTelemetry und Azure Monitor werden für Tracing und Monitoring eingesetzt. Zusätzlich stehen separate Evaluationen für die Scan-Analyse und die Validierung von Verkaufsmeldungen zur Verfügung.<br>
+**Problem & Lösung:**<br>
+Bei parallelen und asynchronen Verarbeitungsschritten reichen einzelne Log-Einträge für die Fehlersuche häufig nicht aus. Durch das Tracing lassen sich die einzelnen Schritte, ihre Laufzeiten und aufgetretene Fehler nachvollziehen. Die Evaluationen dienen dazu, die Qualität der LLM-Ergebnisse zu überprüfen.
+
 
 ### DevOps & CI/CD Pipeline
 
-Die Deployment-Pipeline wird durch einen Merge in den `main`-Branch ausgelöst und durchläuft eine dreistufige Validierung, um fehlerhafte Deployments zu verhindern:
+Die Deployment-Pipeline wird durch einen Merge in den `main`-Branch ausgelöst und besteht aus drei Phasen:
 
-* **Phase 1: Unit Tests & Image Build (Sandbox):** Der Code wird zunächst in einer isolierten Build-Stage validiert. `pytest-socket` blockiert Netzwerkzugriffe während der Tests, um unbeabsichtigte externe API-Aufrufe zu verhindern. Externe Services werden gemockt, Datenbanktests laufen gegen SQLite In-Memory. Nach erfolgreichem Abschluss aller Tests wird das Docker-Image gebaut.
-* **Phase 2: Automated Integration Testing (Azure Container Apps Jobs):** Die Pipeline startet automatisch einen Azure Container Apps Job, der das erzeugte Image gegen eine separate Testumgebung validiert, einschließlich Datenbank-Migrationen und Service-Kommunikation.
-* **Phase 3: Production Deployment (Revision Gating):** Erst nach erfolgreichem Integrationstest wird das validierte Image als neue **Azure Container App Revision** ausgerollt (Zero-Downtime).
+* **Phase 1: Unit Tests & Image Build (Sandbox):** Der Code wird zunächst in einer isolierten Build-Stage getestet. `pytest-socket` blockiert Netzwerkzugriffe während der Tests, externe Services werden gemockt und Datenbanktests laufen gegen SQLite In-Memory. Nach erfolgreichem Abschluss der Tests wird das Docker-Image gebaut.
+
+* **Phase 2: Automated Integration Testing (Azure Container Apps Jobs):** Ein Azure Container Apps Job testet das erzeugte Image gegen eine separate Testumgebung. Dabei werden unter anderem Datenbank-Migrationen und die Kommunikation zwischen den Services geprüft.
+
+* **Phase 3: Production Deployment (Revision Gating):** Erst nach erfolgreichem Integrationstest wird das Image als neue Azure Container App Revision ausgerollt.
 ---
 
 ## Hauptfunktionen & UX
 
-### 1. Kamera-Scan & Interaktive Multi-Object-Erkennung
+
+### 1. Kamera-Scan & interaktive Multi-Object-Erkennung
 
 <p align="center">
   <img src="assets/scan-example.PNG" width="250"><br>
   <sub>On-Device-Segmentierung via SAM 2</sub>
 </p>
 
-Die App segmentiert mehrere Gegenstände innerhalb eines Bildes und legt interaktive Masken über die erkannten Objekte. Nutzer können einen Gegenstand gezielt auswählen und erhalten anschließend die erkannten Merkmale sowie eine erste Marktwertschätzung.
+Die App segmentiert mehrere Gegenstände innerhalb eines Bildes und legt interaktive Masken über die erkannten Objekte. Nutzer können einzelne Gegenstände auswählen und erhalten die erkannten Merkmale sowie eine erste Marktwertschätzung.
 
-### 2. Sammlungsverwaltung & Merkmalsbasierte Neubewertung
+
+### 2. Sammlungsverwaltung & merkmalsbasierte Neubewertung
+
+<table align="center">
+  <tr>
+    <td align="center" style="border: none;">
+      <img src="assets/category-page-stock.jpg" width="250"><br>
+      <sub>Aktuelle Sammlung</sub>
+    </td>
+    <td align="center" style="border: none;">
+      <img src="assets/category-page-sold.jpg" width="250"><br>
+      <sub>Verkaufte Gegenstände</sub>
+    </td>
+  </tr>
+</table>
+
+Die Sammlung ist in Kategorien und Detailansichten einzelner Gegenstände unterteilt. Erkannte Merkmale können nachträglich angepasst werden. Bei Änderungen wertrelevanter Merkmale wird der Gegenstand erneut bewertet. Gegenstände im Bestand sowie verkaufte Gegenstände können getrennt angesehen werden.
+
+
+### 3. Verkaufsmeldungen
 
 <p align="center">
-  <img src="assets/category-page.jpg" width="250"><br>
-  <sub>Kachel-Ansicht der Sammlung</sub>
+  <img src="assets/sale-report.jpg" width="250"><br>
+  <sub>Verkaufsmeldung</sub>
 </p>
 
-Eine hierarchische Struktur bietet eine globale Übersicht über alle aktiven Kategorien, kategoriebasierte Sammlungsansichten und Detailseiten einzelner Gegenstände. Erkannte Merkmale können nachträglich angepasst werden; wertrelevante Änderungen führen automatisch zu einer aktualisierten Modellschätzung.
+Nutzer können gespeicherte Gegenstände als verkauft markieren und den tatsächlich erzielten Verkaufspreis angeben. Die Gegenstände werden anschließend im Bereich „Verkauft“ angezeigt.
 
-### 3. Automatisierte Markt-Recherche & Preis-Updates
+Die gemeldeten Verkaufspreise werden im Hintergrund validiert. Freigegebene Meldungen können für zukünftige Modelltrainings verwendet werden.
 
-Im Hintergrund werden reale, merkmalsbezogene Marktdaten recherchiert und für die Preisbewertung aufbereitet. Neue Marktdaten fließen unabhängig vom Scan-Prozess in zukünftige Modellschätzungen und Preisaktualisierungen ein.
 
 ### 4. Wertentwicklung & Datenvisualisierung
 
 <p align="center">
   <img src="assets/Valuation.jpg" width="250"><br>
-  <sub>Wertermittlung Beispiel 7 Tage</sub>
+  <sub>Wertermittlung über 7 Tage</sub>
 </p>
 
-Nutzer können die historische Wertentwicklung ihrer gesamten Sammlung sowie einzelner Kategorien und Gegenstände analysieren.
+Nutzer können die historische Wertentwicklung ihrer gesamten Sammlung sowie einzelner Kategorien und Gegenstände einsehen.
+
 
 ### 5. Dynamische Kategorien-Auswahl
 
 <p align="center">
   <img src="assets/Category_Change.jpg" width="250"><br>
-  <sub>Kategorien Übersicht</sub>
+  <sub>Kategorien-Übersicht</sub>
 </p>
 
-Nutzer können aus den serverseitig freigeschalteten Gegenstandskategorien individuell auswählen, welche Bereiche in ihrer App aktiv sein sollen.
+Nutzer können aus den serverseitig freigeschalteten Gegenstandskategorien auswählen, welche Bereiche in ihrer App aktiv sein sollen.
+
 
 ### 6. Mehrsprachigkeit (On-the-Fly)
 
-Die Benutzeroberfläche und dynamische Inhalte können direkt in den Einstellungen zwischen Deutsch und Englisch umgeschaltet werden – ohne Neustart der App.
+Die Benutzeroberfläche und dynamische Inhalte können direkt in den Einstellungen zwischen Deutsch und Englisch umgeschaltet werden, ohne die App neu starten zu müssen.
+
 
 ### 7. User-Accounts & Data Security
 
@@ -177,10 +222,14 @@ Die Benutzeroberfläche und dynamische Inhalte können direkt in den Einstellung
 
 JWT-basierte Authentifizierung schützt den Zugriff auf benutzerspezifische Backend-Funktionen. Persönliche Sammlungsdaten werden lokal in SQLite auf dem Endgerät gespeichert.
 
-### 8. Admin-Dashboard & Live-Analytics
 
+### 8. Admin-Dashboard, Monitoring & Evaluation
 <table align="center">
   <tr>
+    <td align="center" style="border: none;">
+      <img src="assets/admin-page.jpg" width="230"><br>
+      <sub>Admin-Übersicht</sub>
+    </td>
     <td align="center" style="border: none;">
       <img src="assets/scan-statistic.jpg" width="230"><br>
       <sub>Live Scan-Statistik</sub>
@@ -192,5 +241,15 @@ JWT-basierte Authentifizierung schützt den Zugriff auf benutzerspezifische Back
   </tr>
 </table>
 
-Administratoren können Kategorien, Merkmale und UI-Konfigurationen zur Laufzeit verwalten und freischalten. Das Dashboard visualisiert zusätzlich technische Kennzahlen wie Scan-Dauer, Verarbeitungsvolumen und API-Kosten.
+Über das Admin-Panel können Kategorien, Merkmale und UI-Konfigurationen zur Laufzeit verwaltet werden.
+
+Zusätzlich stehen folgende Funktionen zur Verfügung:
+
+* **Scan Statistics:** Scan-Dauer, Anzahl der Scans, Tokenverbrauch und API-Kosten.
+* **Scan Tracking:** Nachverfolgung einzelner Scans und ihrer Verarbeitungsschritte.
+* **Sale Report Tracing:** Nachverfolgung der Validierung einzelner Verkaufsmeldungen.
+* **ML Pipeline Tracing:** Übersicht über die einzelnen Schritte der ML-Pipeline.
+* **Azure Monitoring:** Überwachung der eingesetzten Azure-Dienste.
+* **Scan Evaluation:** Evaluation der KI-basierten Objekterkennung und Merkmalsextraktion.
+* **Sale Report Evaluation:** Evaluation der LLM-basierten Validierung von Verkaufsmeldungen.
 
