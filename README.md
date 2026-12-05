@@ -86,10 +86,10 @@ Ein vierstufiger LLM-Workflow erkennt mehrere Objekte innerhalb eines Bildes, or
 Bei einer einzelnen LLM-Anfrage können Gegenstände übersehen, falsch zugeordnet oder mehrfach erkannt werden. Die Analyse wurde deshalb in mehrere spezialisierte Schritte aufgeteilt. Unabhängige Aufgaben werden parallel ausgeführt, um die zusätzliche Latenz gering zu halten.
 
 
-* **LLM-Skalierung: Context Caching & Semantic Matching:**<br>
-Wiederverwendbare Prompt-Anteile werden gecacht. Pro Scan werden nur die benötigten dynamischen Informationen ergänzt.<br>
+* **LLM-Skalierung & Semantic Matching:**<br>
+Die KI-Analyse erfolgt unabhängig von der Größe des bestehenden Gegenstandsdatenbestands. Erkannte Gegenstände werden mithilfe von Embeddings und Redis Vector Search bestehenden Datenbankeinträgen zugeordnet.<br>
 **Problem & Lösung:**<br>
-Mit wachsendem Datenbestand würde die Übergabe sämtlicher bekannter Gegenstände an das LLM immer mehr Tokens benötigen. Stattdessen erzeugt das LLM eine freie Objektbezeichnung, die anschließend mithilfe von Embeddings und Redis Vector Search einem bekannten Datenbankeintrag zugeordnet wird.
+Mit wachsendem Datenbestand würde die Übergabe sämtlicher bekannter Gegenstände an das LLM den Tokenverbrauch und die Latenz erhöhen. Stattdessen erzeugt das LLM eine freie Gegenstandsbezeichnung, die anschließend über eine semantische Suche einem bekannten Datenbankeintrag zugeordnet wird.
 
 
 * **AI Price Insights: Structured RAG & Tool Calling:**<br>
