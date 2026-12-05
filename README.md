@@ -133,6 +133,28 @@ Die Verarbeitung einzelner Scans und Verkaufsmeldungen sowie die Ausführung der
 **Problem & Lösung:**<br>
 Bei parallelen und asynchronen Verarbeitungsschritten reichen einzelne Log-Einträge für die Fehlersuche häufig nicht aus. Durch das Tracing lassen sich die einzelnen Schritte, ihre Laufzeiten und aufgetretene Fehler nachvollziehen. Die Evaluationen dienen dazu, die Qualität der LLM-Ergebnisse zu überprüfen.
 
+### Performance & Kosten
+
+Orientierungswerte auf Basis interner Testmessungen mit Gemini 3.5 Flash-Lite.
+
+| Scan-Szenario | Scan-Dauer (ca.) | Input-Tokens | Output-Tokens | LLM-Kosten (USD) |
+|---|---:|---:|---:|---:|
+| Standard-Scan | 4,8 s | 2.050 + 2.470 je Artikel | 430 + 290 je Artikel | $0.0017 + $0.0015 je Artikel |
+| Mit Gruppierungsprüfung | 6,7 s | +2.920 je Gruppe | +85 je Gruppe | +$0.0011 je Gruppe |
+| Mit Gruppierungsprüfung und Recherche | 12,3 s | +12.770 je Gruppe | +1.180 je Gruppe | +$0.0068 je Gruppe |
+
+Die angegebenen Laufzeiten beziehen sich auf die KI-Analyse eines 
+gesamten Bildes mit mehreren Gegenständen, nicht auf einzelne Artikel.
+Artikelanalysen und Gruppierungsprüfungen werden parallel ausgeführt,
+sodass die Scan-Dauer nicht linear mit der Anzahl der Gegenstände steigt.
+
+Die zusätzlichen Tokenwerte und Kosten beziehen sich jeweils auf den 
+Standard-Scan. Gruppierungsprüfungen und Recherchen erfolgen nur bei Bedarf.
+
+Die Scan-Dauer wurde anhand der durchschnittlichen Laufzeiten der 
+einzelnen KI-Verarbeitungsschritte berechnet. Die Kosten berücksichtigen 
+ausschließlich den Tokenverbrauch auf Basis der API-Preise von 
+Gemini 3.5 Flash-Lite (Stand Dezember 2026).
 
 ### DevOps & CI/CD Pipeline
 
