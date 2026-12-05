@@ -158,9 +158,9 @@ Gemini 3.5 Flash-Lite (Stand Dezember 2026).
 
 ### DevOps & CI/CD Pipeline
 
-Die Deployment-Pipeline wird durch einen Merge in den `main`-Branch ausgelöst und besteht aus drei Phasen:
+Die Deployment-Pipeline wird durch einen Merge in den main-Branch ausgelöst und besteht aus drei Phasen:
 
-* **Phase 1: Unit Tests & Image Build (Sandbox):** Der Code wird zunächst in einer isolierten Build-Stage getestet. `pytest-socket` blockiert Netzwerkzugriffe während der Tests, externe Services werden gemockt und Datenbanktests laufen gegen SQLite In-Memory. Nach erfolgreichem Abschluss der Tests wird das Docker-Image gebaut.
+* **Phase 1: Unit Tests & Image Build (Sandbox):** Der Code wird zunächst in einer isolierten Build-Stage getestet. pytest-socket blockiert Netzwerkzugriffe während der Tests, externe Services werden gemockt und Datenbanktests laufen gegen SQLite In-Memory. Nach erfolgreichem Abschluss der Tests wird das Docker-Image gebaut.
 
 * **Phase 2: Automated Integration Testing (Azure Container Apps Jobs):** Ein Azure Container Apps Job testet das erzeugte Image gegen eine separate Testumgebung. Dabei werden unter anderem Datenbank-Migrationen und die Kommunikation zwischen den Services geprüft.
 
